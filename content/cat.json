@@ -1,9 +1,10 @@
 {
-  "v": 1,
+  "v": 2,
+  "world": { "wallHeight": 2.2 },
   "items": [
     { "id": "fish", "name": "Fish", "glyph": "F", "emoji": "🐟", "kind": "like" },
     { "id": "catnip", "name": "Catnip", "glyph": "N", "emoji": "🌿", "kind": "like" },
-    { "id": "yarn", "name": "Ball of yarn", "glyph": "Y", "emoji": "🧶", "kind": "like" },
+    { "id": "yarn", "name": "Ball of yarn", "glyph": "Y", "emoji": "🧶", "kind": "like", "rolls": true },
     { "id": "bath", "name": "Bath", "glyph": "B", "emoji": "🛁", "kind": "dislike" },
     { "id": "cucumber", "name": "Cucumber", "glyph": "U", "emoji": "🥒", "kind": "dislike" },
     { "id": "vacuum", "name": "Vacuum", "glyph": "V", "emoji": "🧹", "kind": "dislike" }

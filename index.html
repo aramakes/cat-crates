@@ -23,8 +23,9 @@
         -webkit-user-select: none;
         user-select: none;
       }
-      canvas { position: fixed; inset: 0; display: block; }
+      canvas { position: fixed; inset: 0; display: block; z-index: 0; }
       .hud {
+        z-index: 1;
         position: fixed; left: 8px; right: 8px; top: 8px;
         display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap;
         pointer-events: none;
@@ -42,27 +43,52 @@
       #quests { margin: 0; padding-left: 18px; }
       #quests li.done { text-decoration: line-through; opacity: 0.6; }
       .toast {
-        position: fixed; left: 50%; top: 84px; transform: translateX(-50%) translateY(-8px);
+        z-index: 1;
+        position: fixed; left: 50%; bottom: 64px; transform: translateX(-50%) translateY(8px); white-space: nowrap;
         background: var(--ink); color: var(--paper); padding: 8px 14px; border-radius: 12px;
         font-weight: 700; opacity: 0; transition: opacity .2s, transform .2s; pointer-events: none;
       }
       .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
-      .pad {
-        position: fixed; left: 16px; bottom: 16px; display: none;
-        grid-template-columns: repeat(3, 60px); grid-template-rows: repeat(2, 60px); gap: 8px;
+      .chip.bump { animation: bump .35s ease-out; }
+      @keyframes bump { 30% { transform: scale(1.18); background: var(--accent); } }
+      .mute { pointer-events: auto; cursor: pointer; font: inherit; font-size: 15px; color: var(--ink); line-height: 1.2; }
+
+      /* Touch controls: an analog stick on the left, a jump button on the right. */
+      .stick {
+        z-index: 1; position: fixed; left: calc(20px + env(safe-area-inset-left)); bottom: calc(20px + env(safe-area-inset-bottom));
+        width: 136px; height: 136px; border-radius: 50%; display: none; touch-action: none;
+        background: rgba(255, 244, 224, 0.2); border: 3px solid rgba(255, 244, 224, 0.55);
       }
-      .pad button {
-        font-size: 24px; border-radius: 16px; border: 3px solid var(--ink);
-        background: var(--paper); color: var(--ink); touch-action: none;
+      .knob {
+        position: absolute; left: calc(50% - 30px); top: calc(50% - 30px); width: 60px; height: 60px;
+        border-radius: 50%; background: var(--paper); border: 3px solid var(--ink); pointer-events: none;
       }
-      .pad button:active { background: var(--accent); }
-      .pad .up { grid-column: 2; grid-row: 1; }
-      .pad .left { grid-column: 1; grid-row: 2; }
-      .pad .down { grid-column: 2; grid-row: 2; }
-      .pad .right { grid-column: 3; grid-row: 2; }
-      @media (pointer: coarse) { .pad { display: grid; } }
+      .stick.idle .knob { transition: transform .15s ease-out; }
+      .jump {
+        z-index: 1; position: fixed; right: calc(20px + env(safe-area-inset-right)); bottom: calc(34px + env(safe-area-inset-bottom));
+        width: 92px; height: 92px; border-radius: 50%; display: none;
+        font-size: 17px; font-weight: 800; border: 3px solid var(--ink); background: var(--paper); color: var(--ink); touch-action: none;
+      }
+      .jump:active { background: var(--accent); transform: scale(0.94); }
+      @media (pointer: coarse) { .stick, .jump { display: block; } }
+
+      .hint {
+        z-index: 1; position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);
+        background: rgba(63, 42, 24, 0.85); color: var(--paper); padding: 8px 14px; border-radius: 12px;
+        font-size: 14px; font-weight: 600; white-space: nowrap; pointer-events: none; transition: opacity .6s;
+      }
+      .hint.gone { opacity: 0; }
+      .hint .touch { display: none; }
+      /* On touch screens the stick and jump button own the bottom edge, so messages sit just above them. */
+      @media (pointer: coarse) {
+        .toast { bottom: calc(190px + env(safe-area-inset-bottom)); }
+        .hint { bottom: calc(190px + env(safe-area-inset-bottom)); }
+        .hint .keys { display: none; }
+        .hint .touch { display: inline; }
+      }
 
       .modal {
+        z-index: 2;
         position: fixed; inset: 0; background: rgba(29, 22, 48, 0.72);
         display: flex; align-items: center; justify-content: center; padding: 16px;
       }
@@ -95,11 +121,10 @@
     </style>
   </head>
   <body>
-    <canvas id="map"></canvas>
-
     <div class="hud">
       <div class="chip" id="coins">0 coins</div>
       <div class="chip" id="mood"></div>
+      <button class="chip mute" id="mute" aria-label="Sound on or off">🔊</button>
       <div id="quests-box">
         <h2>Quests</h2>
         <ul id="quests"></ul>
@@ -108,12 +133,13 @@
 
     <div class="toast" id="toast"></div>
 
-    <div class="pad" aria-label="Move">
-      <button class="up" data-dir="up" aria-label="Up">▲</button>
-      <button class="left" data-dir="left" aria-label="Left">◀</button>
-      <button class="down" data-dir="down" aria-label="Down">▼</button>
-      <button class="right" data-dir="right" aria-label="Right">▶</button>
+    <div class="hint" id="hint">
+      <span class="keys">Arrows or WASD to walk · Space to jump · follow the gold arrow</span>
+      <span class="touch">Drag the stick to walk · follow the gold arrow</span>
     </div>
+
+    <div class="stick idle" id="stick" aria-label="Move"><div class="knob" id="knob"></div></div>
+    <button class="jump" id="jump" aria-label="Jump">Jump</button>
 
     <div class="modal" id="wheel-modal" hidden>
       <div class="card">

@@ -8,6 +8,7 @@ export type Item = {
   glyph: string; // one character used in the map
   emoji: string; // drawn on the map
   kind: ItemKind; // a cat likes it (picks it up, happier) or hates it (steps on it, unhappier)
+  rolls?: boolean; // a ball of yarn: a physics body the cat can bat around before she picks it up
 };
 
 export type Prize = {
@@ -23,7 +24,10 @@ export type Goal = { type: 'collect'; item: string; count: number } | { type: 'v
 
 export type Quest = { id: string; text: string; goal: Goal; reward: number };
 
-export type Content = { v: 1; items: Item[]; prizes: Prize[]; quests: Quest[]; map: string[] };
+// The 3D town: the map is a grid of one-metre cells, and walls are extruded to this height.
+export type World = { wallHeight: number };
+
+export type Content = { v: 2; world: World; items: Item[]; prizes: Prize[]; quests: Quest[]; map: string[] };
 
 // Map characters that are not items. '@' is the cat's start tile and is only used once.
 export const STRUCTURE = { grass: '.', wall: '#', path: '=', crate: 'c', place: 'w', start: '@' } as const;
@@ -37,8 +41,10 @@ const MIN_QUESTS = 3;
 const MIN_CRATES = 2;
 
 export function contentErrors(c: Content): string[] {
-  if (!c || typeof c !== 'object' || c.v !== 1) return ['content: v must be 1'];
+  if (!c || typeof c !== 'object' || c.v !== 2) return ['content: v must be 2'];
   const out: string[] = [];
+  const wallHeight = c.world?.wallHeight;
+  if (typeof wallHeight !== 'number' || wallHeight < 1 || wallHeight > 4) out.push('world: wallHeight must be 1-4 metres');
 
   // Items
   const itemIds = new Set<string>();
@@ -53,6 +59,7 @@ export function contentErrors(c: Content): string[] {
     else itemGlyphs.add(it.glyph);
     if (!it.emoji || it.emoji.trim() === '') out.push(`item ${it.id}: needs an emoji`);
     if (it.kind !== 'like' && it.kind !== 'dislike') out.push(`item ${it.id}: kind must be like or dislike`);
+    if (it.rolls !== undefined && typeof it.rolls !== 'boolean') out.push(`item ${it.id}: rolls must be true or false`);
     if (typeof it.name !== 'string' || it.name.trim().length < 2 || it.name.length > 24) out.push(`item ${it.id}: name should be 2-24 characters`);
   }
 
