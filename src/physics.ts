@@ -2,13 +2,15 @@
 // walks, jumps and bumps into things, and yarn balls she can knock about. No DOM and no 3D, so the tests can run it.
 import * as CANNON from 'cannon-es';
 import type { Content } from '../schemas/content.ts';
-import { STRUCTURE } from '../schemas/content.ts';
-import { cellCentre, startPos, type Game, type Thing, type Vec2 } from './game.ts';
+import { startPos, type Game, type Thing, type Vec2 } from './game.ts';
+import { solidRects } from './town.ts';
 
-export const CAT_RADIUS = 0.32;
-export const WALK_SPEED = 3.2; // metres per second
-export const JUMP_SPEED = 6.5; // about a metre high
-export const YARN_RADIUS = 0.22;
+// The cat is a ball of this radius: about 0.47 m across, which is the head-to-tail length of an adult domestic cat
+// (46 cm, https://en.wikipedia.org/wiki/Cat). Her body in the view is built to the same size.
+export const CAT_RADIUS = 0.2;
+export const WALK_SPEED = 3.2; // metres per second: a brisk walk for a town-sized cat, kept brisk so trips stay short
+export const JUMP_SPEED = 6.5; // about a metre high, roughly two cat-lengths
+export const YARN_RADIUS = 0.1; // estimate: a cat-toy ball, a little bigger than a real one (about 5-7 cm) so the camera can see it
 const GRAVITY = -18;
 const FIXED_STEP = 1 / 60;
 
@@ -20,6 +22,8 @@ export type Physics = {
 
 export function buildPhysics(g: Game, content: Content): Physics {
   const world = new CANNON.World({ gravity: new CANNON.Vec3(0, GRAVITY, 0) });
+  // A town has hundreds of walls, so use the sweep-and-prune broadphase (the default checks every pair of bodies).
+  world.broadphase = new CANNON.SAPBroadphase(world);
 
   // The cat slides along walls and over the ground without friction, so she does not stick to corners. Cannon only
   // uses a contact material when both bodies name its materials, so the ground and walls share one explicitly.
@@ -43,15 +47,11 @@ export function buildPhysics(g: Game, content: Content): Physics {
   world.addBody(cat);
 
   const wallH = content.world.wallHeight;
-  content.map.forEach((row, y) =>
-    [...row].forEach((ch, x) => {
-      if (ch !== STRUCTURE.wall) return;
-      const c = cellCentre(x, y);
-      const wall = new CANNON.Body({ mass: 0, material: solidMat, shape: new CANNON.Box(new CANNON.Vec3(0.5, wallH / 2, 0.5)) });
-      wall.position.set(c.x, wallH / 2, c.z);
-      world.addBody(wall);
-    }),
-  );
+  for (const s of solidRects(content.map)) {
+    const wall = new CANNON.Body({ mass: 0, material: solidMat, shape: new CANNON.Box(new CANNON.Vec3(s.w / 2, wallH / 2, s.d / 2)) });
+    wall.position.set(s.x + s.w / 2, wallH / 2, s.z + s.d / 2);
+    world.addBody(wall);
+  }
 
   const rolling = new Map<Thing, CANNON.Body>();
   for (const t of g.things) {

@@ -29,8 +29,9 @@ export type World = { wallHeight: number };
 
 export type Content = { v: 2; world: World; items: Item[]; prizes: Prize[]; quests: Quest[]; map: string[] };
 
-// Map characters that are not items. '@' is the cat's start tile and is only used once.
-export const STRUCTURE = { grass: '.', wall: '#', path: '=', crate: 'c', place: 'w', start: '@' } as const;
+// Map characters that are not items. '#' is solid (houses, fences, the town edge); '=' is pavement, '_' is the road,
+// '.' is grass and '@' is the cat's start tile (only used once). Only '#' stops the cat.
+export const STRUCTURE = { grass: '.', wall: '#', path: '=', road: '_', crate: 'c', place: 'w', start: '@' } as const;
 const RESERVED = new Set<string>(Object.values(STRUCTURE));
 
 const ID = /^[a-z][a-z0-9_]*$/;
@@ -39,6 +40,11 @@ const MIN_PRIZES = 4;
 const MAX_PRIZES = 8;
 const MIN_QUESTS = 3;
 const MIN_CRATES = 2;
+// The town is a neighbourhood of blocks, so the map can be large (one cell is one metre; see tools/build-town.ts).
+const MIN_MAP_W = 12;
+const MAX_MAP_W = 240;
+const MIN_MAP_H = 8;
+const MAX_MAP_H = 160;
 
 export function contentErrors(c: Content): string[] {
   if (!c || typeof c !== 'object' || c.v !== 2) return ['content: v must be 2'];
@@ -80,8 +86,8 @@ export function contentErrors(c: Content): string[] {
   // Map
   const map = c.map ?? [];
   const w = map[0]?.length ?? 0;
-  if (map.length < 8 || map.length > 30) out.push(`map: height should be 8-30 rows, got ${map.length}`);
-  if (w < 12 || w > 40) out.push(`map: width should be 12-40 columns, got ${w}`);
+  if (map.length < MIN_MAP_H || map.length > MAX_MAP_H) out.push(`map: height should be ${MIN_MAP_H}-${MAX_MAP_H} rows, got ${map.length}`);
+  if (w < MIN_MAP_W || w > MAX_MAP_W) out.push(`map: width should be ${MIN_MAP_W}-${MAX_MAP_W} columns, got ${w}`);
   const starts: { x: number; y: number }[] = [];
   let crates = 0;
   const seen = new Set<string>();

@@ -5,7 +5,7 @@ import { contentErrors, STRUCTURE, type Content } from '../schemas/content.ts';
 import { credit, unlock } from '../schemas/profile.ts';
 import { getPlayer, putPlayer, recordPlay } from '../kit/profile.ts';
 import { goalCount, guide, HAPPY_BONUS, HAPPY_MOOD, moodLabel, MAX_MOOD, newGame, questById, tick, touch, type Ev, type Game, type Guide, type Vec2 } from './game.ts';
-import { keyVector, stickVector, type Dir } from './input.ts';
+import { firstPerson as steerFirstPerson, keyVector, stickVector, type Dir } from './input.ts';
 import { buildPhysics, drive, isGrounded, stepPhysics, syncRolling, type Physics } from './physics.ts';
 import { Stage } from './scene.ts';
 import { isMuted, setMuted, sfx, unlockAudio } from './sfx.ts';
@@ -18,6 +18,7 @@ const GUIDE_MS = 120; // how often the quest guide re-plans its route
 const HINT_MS = 9000; // the controls hint fades after this long, or once she has walked a bit
 const MIN_AIR_S = 0.15; // shorter hops than this do not count as a landing (no thump, no dust)
 const CRATE_REVEAL_MS = 700; // confetti time before the prize wheel opens
+const TURN_RATE = 2.4; // radians per second when she turns in first person (a full turn in about 2.6 s)
 
 const c = content as Content;
 const problems = contentErrors(c);
@@ -38,11 +39,17 @@ const claimBtn = el<HTMLButtonElement>('claim');
 const stickEl = el('stick');
 const knobEl = el('knob');
 const jumpBtn = el<HTMLButtonElement>('jump');
+const viewBtn = el<HTMLButtonElement>('view');
 
 let game: Game;
 let physics: Physics;
 let stage: Stage;
 let coins = 0;
+// The view: third person (behind and above, the default) or first person (her eyes). In first person the walk keys
+// turn and walk her, and heading is the way she faces (pi is north, up the screen).
+// ?view=first starts in first person (a link can share the view).
+let inFirstPerson = new URLSearchParams(location.search).get('view') === 'first';
+let heading = Math.PI;
 const heldDirs = new Set<Dir>();
 let stickMove: Vec2 = { x: 0, z: 0 };
 let stickPointer: number | null = null;
@@ -210,11 +217,27 @@ const KEYS: Record<string, Dir> = {
   ArrowRight: 'right', d: 'right', D: 'right',
 };
 
+/** Switch between first person (her eyes) and third person (behind her). */
+function toggleView(): void {
+  inFirstPerson = !inFirstPerson;
+  stage?.setFirstPerson(inFirstPerson);
+  viewBtn.textContent = inFirstPerson ? '🎥 Third person' : '👁 First person';
+  viewBtn.setAttribute('aria-label', inFirstPerson ? 'Switch to third person (V)' : 'Switch to first person (V)');
+}
+viewBtn.addEventListener('click', () => {
+  unlockAudio();
+  toggleView();
+});
+
 addEventListener('keydown', (e) => {
   unlockAudio();
   if (e.key === ' ') {
     e.preventDefault();
     if (!e.repeat) jumpQueued = true;
+    return;
+  }
+  if ((e.key === 'v' || e.key === 'V') && !e.repeat) {
+    toggleView();
     return;
   }
   if ((e.key === 'Enter' || e.key === 'Escape') && !claimBtn.hidden && !modal.hidden) {
@@ -289,7 +312,13 @@ function frame(t: number): void {
   const dt = Math.min(0.05, (t - lastFrame) / 1000);
   lastFrame = t;
 
-  const move = moveVector();
+  let move = moveVector();
+  if (inFirstPerson) {
+    // Left and right turn her (she does not turn while the prize wheel is open); up and down walk her.
+    const steer = steerFirstPerson(move, heading);
+    if (!game.busy) heading -= steer.turn * TURN_RATE * dt;
+    move = steer.walk;
+  }
   const jump = jumpQueued;
   jumpQueued = false;
   if (drive(physics, move, jump, game.busy)) sfx('jump');
@@ -319,7 +348,7 @@ function frame(t: number): void {
     lastGuide = t;
   }
   if (spinning) wheelTicks();
-  stage.update(game, physics, hint, dt, t);
+  stage.update(game, physics, hint, dt, t, heading);
   requestAnimationFrame(frame);
 }
 
@@ -330,6 +359,7 @@ async function boot(): Promise<void> {
   game = newGame(c);
   physics = buildPhysics(game, c);
   stage = new Stage(document.body, c, game);
+  stage.setFirstPerson(inFirstPerson); // a view chosen before the town was drawn still applies
   buildWheel();
   syncMuteButton();
   hud();

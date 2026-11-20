@@ -13,6 +13,19 @@ export function keyVector(held: ReadonlySet<Dir>): Vec2 {
 }
 
 /**
+ * First-person steering: left and right turn the cat (turn is -1 to 1, right is positive), and up and down walk her
+ * forward or back along the way she faces. Heading is the angle of her facing, measured so that (sin h, cos h) is the
+ * direction she walks; pi faces north (-z, up the screen), as the third-person view does at the start.
+ */
+export function firstPerson(move: Vec2, heading: number): { walk: Vec2; turn: number } {
+  const forward = -move.z; // up is forward, down is back
+  return {
+    walk: { x: Math.sin(heading) * forward, z: Math.cos(heading) * forward },
+    turn: move.x,
+  };
+}
+
+/**
  * The touch stick: the finger's offset (dx, dy in screen pixels) from the stick's centre, as a walk vector of
  * length 0 to 1. Inside the dead zone (a fraction of the radius) the cat stands still; past the radius she walks at
  * full speed; in between the speed ramps up smoothly from zero, so small nudges make small steps.

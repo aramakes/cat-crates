@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import content from '../content/cat.json';
-import type { Content } from '../schemas/content.ts';
+import { STRUCTURE, type Content } from '../schemas/content.ts';
 import { newGame, type Thing } from './game.ts';
 import { buildPhysics, CAT_RADIUS, drive, isGrounded, type Physics, stepPhysics, syncRolling } from './physics.ts';
 
@@ -23,13 +23,22 @@ function fresh(): { p: Physics; yarn: Thing } {
   return { p, yarn };
 }
 
+/** A row of the map that is open (no walls) from column x0 to x0 + n - 1, so the cat can walk along it. */
+function openRun(map: string[], x0: number, y: number, n: number): boolean {
+  for (let x = x0; x < x0 + n; x++) if (map[y][x] === STRUCTURE.wall) return false;
+  return true;
+}
+
 describe('the cat in the 3D town', () => {
   it('walks until a wall stops her', () => {
     const { p } = fresh();
-    // The start is in cell (2,3); the wall at x 0 to 1 stops her centre at x = 1 + her radius.
+    // Row 5 of the town starts with the town edge at x 0 to 1: she starts at x 1.5 and walks west into it.
+    expect(c.map[5][0]).toBe(STRUCTURE.wall);
+    p.cat.position.set(1.5, CAT_RADIUS + 0.01, 5.5);
     run(p, 3, { x: -1, z: 0 });
-    expect(p.cat.position.x).toBeGreaterThan(1.2);
-    expect(p.cat.position.x).toBeLessThan(1.6);
+    // The wall's face is at x = 1, so her centre stops one radius out, a little deeper for the physics' contact margin.
+    expect(p.cat.position.x).toBeGreaterThan(1 + CAT_RADIUS - 0.05);
+    expect(p.cat.position.x).toBeLessThan(1 + CAT_RADIUS + 0.1);
   });
 
   it('stands on the ground and jumps off it', () => {
@@ -47,7 +56,11 @@ describe('the cat in the 3D town', () => {
 
   it('pushes a yarn ball out of its way', () => {
     const { p, yarn } = fresh();
-    p.cat.position.set(10.5, CAT_RADIUS + 0.01, 7.5); // the yarn is at (13.5, 7.5)
+    // Find a yarn ball with three open cells to its west, stand the cat there and walk her east into the ball.
+    const y = yarn.home.z - 0.5;
+    const yx = yarn.home.x - 0.5;
+    expect(openRun(c.map, yx - 3, Math.floor(y), 4)).toBe(true);
+    p.cat.position.set(yarn.home.x - 2.5, CAT_RADIUS + 0.01, yarn.home.z);
     const ball = p.rolling.get(yarn)!;
     const before = ball.position.x;
     run(p, 2, { x: 1, z: 0 });

@@ -6,15 +6,19 @@ import type { Content, Item } from '../schemas/content.ts';
 import { STRUCTURE } from '../schemas/content.ts';
 import { HAPPY_MOOD, MAX_MOOD, type Game, type Guide, type Thing } from './game.ts';
 import { CAT_RADIUS, YARN_RADIUS, type Physics } from './physics.ts';
+import { solidRects } from './town.ts';
 
 const SKY_TOP = '#1d1630';
 const SKY_LOW = '#4a3566';
-const OUTSIDE = 0x2b3a2e; // the ground beyond the town walls
-const GRASS_A = 0x8fd17a;
-const GRASS_B = 0x84c86e;
-const PATH = 0xe9d7a7;
+// Colours are kept to a realistic palette for a town: lawns, concrete footpaths, asphalt roads, brick houses, slate roofs.
+const OUTSIDE = 0x3f5c36; // the fields beyond the town edge
+const GRASS_A = 0x7ea65a;
+const GRASS_B = 0x739c50;
+const PATH = 0xc9c3b6; // concrete footpath
+const ROAD = 0x4a4e55; // asphalt
 const WINDOW = 0xbfe9ff;
-const WALL = 0x6b5b73;
+const BRICK = 0xa8694f; // house walls and the town edge
+const SLATE = 0x4d4a52; // roof coping on top of each wall
 const GIFT = 0xe04848;
 const RIBBON = 0xffd966;
 const YARN = 0xff7aa2;
@@ -24,9 +28,20 @@ const CAT_HAPPY = new THREE.Color(0xf7a24b);
 const CAT_GRUMPY = new THREE.Color(0x9a8f9e);
 const CONFETTI = [0xff5d7a, 0xffd966, 0x5ef2ff, 0xc77dff, 0x8fd17a];
 
-// The camera sits behind and above the cat. Tall (portrait) screens get a higher, wider view to fit the town.
-const CAMERA_WIDE = new THREE.Vector3(0, 13, 8.5);
-const CAMERA_TALL = new THREE.Vector3(0, 16.5, 9.5);
+// The cat's model is built at this radius and then scaled to the physics radius, so her shape and her size agree.
+const MODEL_RADIUS = 0.32;
+const CAT_SCALE = CAT_RADIUS / MODEL_RADIUS;
+const ROOF_H = 0.12; // thickness of the roof coping
+
+// Third person: the camera sits behind and above the cat. Tall (portrait) screens get a higher, wider view.
+const CAMERA_WIDE = new THREE.Vector3(0, 9, 6.5);
+const CAMERA_TALL = new THREE.Vector3(0, 11.5, 8);
+const FOV_WIDE = 45;
+const FOV_TALL = 58;
+// First person: the camera is at the cat's eyes, a little in front of her head, and looks where she faces.
+const EYE_HEIGHT = 0.37; // metres: an adult cat's eyes are about 0.25 m up; the model is a little larger than life
+const EYE_FORWARD = 0.14;
+const FOV_FIRST = 72;
 const FADE_OPACITY = 0.3; // walls between the camera and the cat turn see-through so she is never hidden
 const POP_IN = 0.45; // seconds for an item that comes back to grow back in
 const SQUASH = 0.2; // seconds of squash when the cat lands
@@ -62,9 +77,11 @@ export class Stage {
   private camera = new THREE.PerspectiveCamera(45, 1, 0.1, 120);
   private cameraOffset = CAMERA_WIDE;
   private textures = new Map<string, THREE.Texture>();
+  private firstPerson = false;
 
   // the cat
-  private cat = new THREE.Group();
+  private cat = new THREE.Group(); // where she is, and the squash and stretch
+  private model = new THREE.Group(); // her body, built at MODEL_RADIUS and scaled to the physics size
   private torso = new THREE.Group(); // everything but the paws, so the body can bob over the stepping paws
   private furMat = new THREE.MeshStandardMaterial({ color: CAT_HAPPY, roughness: 0.75 });
   private tail = new THREE.Group();
@@ -81,8 +98,9 @@ export class Stage {
   // the town
   private visuals: Visual[] = [];
   private walls: { mesh: THREE.Mesh; x: number; z: number }[] = [];
-  private wallMat = new THREE.MeshStandardMaterial({ color: WALL, roughness: 0.9 });
-  private wallFadeMat = new THREE.MeshStandardMaterial({ color: WALL, roughness: 0.9, transparent: true, opacity: FADE_OPACITY, depthWrite: false });
+  private wallMat = new THREE.MeshStandardMaterial({ color: BRICK, roughness: 0.9 });
+  private wallFadeMat = new THREE.MeshStandardMaterial({ color: BRICK, roughness: 0.9, transparent: true, opacity: FADE_OPACITY, depthWrite: false });
+  private roofMat = new THREE.MeshStandardMaterial({ color: SLATE, roughness: 0.7 });
   private glows: THREE.Mesh[] = [];
 
   // the quest guide: an arrow on the ground by the cat, and a beacon over the target
@@ -107,7 +125,7 @@ export class Stage {
     container.insertBefore(this.renderer.domElement, container.firstChild);
 
     this.scene.background = skyTexture();
-    this.scene.fog = new THREE.Fog(SKY_LOW, 30, 60);
+    this.scene.fog = new THREE.Fog(SKY_LOW, 45, 110); // the town is wide, so the haze starts well past the camera
     this.buildLights(content);
     this.buildTown(content);
     this.buildCat();
@@ -126,11 +144,17 @@ export class Stage {
   resize(): void {
     const w = window.innerWidth;
     const h = window.innerHeight;
-    const tall = w / h < 1;
+    this.tall = w / h < 1;
     this.renderer.setSize(w, h);
     this.camera.aspect = w / h;
-    this.camera.fov = tall ? 58 : 45;
-    this.cameraOffset = tall ? CAMERA_TALL : CAMERA_WIDE;
+    this.cameraOffset = this.tall ? CAMERA_TALL : CAMERA_WIDE;
+    this.applyFov();
+  }
+
+  private tall = false;
+
+  private applyFov(): void {
+    this.camera.fov = this.firstPerson ? FOV_FIRST : this.tall ? FOV_TALL : FOV_WIDE;
     this.camera.updateProjectionMatrix();
   }
 
@@ -144,32 +168,50 @@ export class Stage {
     }
   }
 
-  /** Draw one frame. dt in seconds; time in milliseconds (for the animations). */
-  update(g: Game, p: Physics, hint: Guide | null, dt: number, time: number): void {
+  /** Switch between the first-person view (her eyes) and the third-person view (behind and above her). */
+  setFirstPerson(on: boolean): void {
+    if (on === this.firstPerson) return;
+    this.firstPerson = on;
+    this.cat.visible = !on; // in first person she is what the camera is inside, so she is not drawn
+    this.applyFov();
+  }
+
+  /** Draw one frame. dt in seconds; time in milliseconds (for the animations). heading is used in first person. */
+  update(g: Game, p: Physics, hint: Guide | null, dt: number, time: number, heading = 0): void {
     this.updateCat(g, p, dt, time);
     this.updateThings(dt, time);
     this.updateGuide(g, hint, time);
     this.updateParticles(dt);
 
     const pos = p.cat.position;
-    // Walls standing between the camera and the cat fade, so she is never hidden behind one.
+    // Walls standing between the camera and the cat fade, so she is never hidden behind one (third person only).
     for (const w of this.walls) {
-      const between = w.z > pos.z + 0.5 && w.z < pos.z + 5 && Math.abs(w.x - pos.x) < 1.6;
+      const between = !this.firstPerson && w.z > pos.z + 0.5 && w.z < pos.z + 7 && Math.abs(w.x - pos.x) < 1.6;
       w.mesh.material = between ? this.wallFadeMat : this.wallMat;
     }
     // The window's sunlight breathes gently.
     for (const glow of this.glows) (glow.material as THREE.MeshBasicMaterial).opacity = 0.45 + Math.sin(time * 0.002) * 0.12;
 
-    // The camera follows the cat at a fixed angle (so the keys always mean the same directions on screen), leaning a
-    // little ahead of where she is walking.
-    const v = p.cat.velocity;
-    const lookX = pos.x + v.x * 0.25;
-    const lookZ = pos.z + v.z * 0.25;
-    const k = 1 - Math.exp(-4.5 * dt);
-    this.camera.position.x += (lookX + this.cameraOffset.x - this.camera.position.x) * k;
-    this.camera.position.y += (this.cameraOffset.y - this.camera.position.y) * k;
-    this.camera.position.z += (lookZ + this.cameraOffset.z - this.camera.position.z) * k;
-    this.camera.lookAt(this.camera.position.x - this.cameraOffset.x, 0.3, this.camera.position.z - this.cameraOffset.z);
+    if (this.firstPerson) {
+      // Her eyes, looking where she is turned to face. The view turns at once, so the controls feel direct.
+      // Her centre is CAT_RADIUS above the ground when she stands, so the eyes follow her centre up when she jumps.
+      const fx = Math.sin(heading);
+      const fz = Math.cos(heading);
+      const eyeY = pos.y - CAT_RADIUS + EYE_HEIGHT;
+      this.camera.position.set(pos.x + fx * EYE_FORWARD, eyeY, pos.z + fz * EYE_FORWARD);
+      this.camera.lookAt(pos.x + fx * 10, eyeY - 0.12, pos.z + fz * 10);
+    } else {
+      // The camera follows the cat at a fixed angle (so the keys always mean the same directions on screen), leaning a
+      // little ahead of where she is walking.
+      const v = p.cat.velocity;
+      const lookX = pos.x + v.x * 0.25;
+      const lookZ = pos.z + v.z * 0.25;
+      const k = 1 - Math.exp(-4.5 * dt);
+      this.camera.position.x += (lookX + this.cameraOffset.x - this.camera.position.x) * k;
+      this.camera.position.y += (this.cameraOffset.y - this.camera.position.y) * k;
+      this.camera.position.z += (lookZ + this.cameraOffset.z - this.camera.position.z) * k;
+      this.camera.lookAt(this.camera.position.x - this.cameraOffset.x, 0.3, this.camera.position.z - this.cameraOffset.z);
+    }
 
     this.renderer.render(this.scene, this.camera);
   }
@@ -243,7 +285,7 @@ export class Stage {
       return m;
     };
 
-    const body = mesh(new THREE.SphereGeometry(CAT_RADIUS, 28, 18), fur, 0, 0, 0);
+    const body = mesh(new THREE.SphereGeometry(MODEL_RADIUS, 28, 18), fur, 0, 0, 0);
     body.scale.set(1, 0.85, 1.18);
     const belly = mesh(new THREE.SphereGeometry(0.2, 18, 12), cream, 0, -0.07, 0.16);
     belly.scale.set(1, 0.85, 0.9);
@@ -305,10 +347,12 @@ export class Stage {
       const paw = mesh(pawGeo, fur, x, -0.24, z);
       paw.scale.set(1, 0.75, 1.15);
       this.paws.push({ mesh: paw, base: paw.position.clone(), offset });
-      this.cat.add(paw);
+      this.model.add(paw);
     }
 
-    this.cat.add(this.torso);
+    this.model.add(this.torso);
+    this.model.scale.setScalar(CAT_SCALE);
+    this.cat.add(this.model);
     this.cat.traverse((o) => {
       if (o instanceof THREE.Mesh) o.castShadow = true;
     });
@@ -347,25 +391,33 @@ export class Stage {
     const kinds: Record<string, { mat: THREE.Material; cells: [number, number][] }> = {
       a: { mat: new THREE.MeshStandardMaterial({ color: GRASS_A, roughness: 0.95 }), cells: [] },
       b: { mat: new THREE.MeshStandardMaterial({ color: GRASS_B, roughness: 0.95 }), cells: [] },
-      path: { mat: new THREE.MeshStandardMaterial({ color: PATH, roughness: 0.95 }), cells: [] },
+      path: { mat: new THREE.MeshStandardMaterial({ color: PATH, roughness: 0.9 }), cells: [] },
+      road: { mat: new THREE.MeshStandardMaterial({ color: ROAD, roughness: 0.95 }), cells: [] },
       window: { mat: new THREE.MeshStandardMaterial({ color: WINDOW, roughness: 0.4, emissive: WINDOW, emissiveIntensity: 0.3 }), cells: [] },
     };
-    const wallGeo = new THREE.BoxGeometry(1, wallH, 1);
     content.map.forEach((row, y) =>
       [...row].forEach((ch, x) => {
-        const kind = ch === STRUCTURE.path ? 'path' : ch === STRUCTURE.place ? 'window' : (x + y) % 2 ? 'a' : 'b';
+        // The cat starts on the road, so her start tile is road too.
+        const kind =
+          ch === STRUCTURE.path ? 'path' : ch === STRUCTURE.road || ch === STRUCTURE.start ? 'road' : ch === STRUCTURE.place ? 'window' : (x + y) % 2 ? 'a' : 'b';
         kinds[kind].cells.push([x, y]);
         if (ch === STRUCTURE.place) this.addGlow(x + 0.5, y + 0.5);
-        if (ch === STRUCTURE.wall) {
-          const wall = new THREE.Mesh(wallGeo, this.wallMat);
-          wall.position.set(x + 0.5, wallH / 2, y + 0.5);
-          wall.castShadow = true;
-          wall.receiveShadow = true;
-          this.scene.add(wall);
-          this.walls.push({ mesh: wall, x: x + 0.5, z: y + 0.5 });
-        }
       }),
     );
+
+    // The solid parts (houses, the town edge) as merged boxes, each with a slate coping on top.
+    const roofMat = this.roofMat;
+    for (const s of solidRects(content.map)) {
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(s.w, wallH, s.d), this.wallMat);
+      wall.position.set(s.x + s.w / 2, wallH / 2, s.z + s.d / 2);
+      wall.castShadow = true;
+      wall.receiveShadow = true;
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(s.w + 0.08, ROOF_H, s.d + 0.08), roofMat);
+      roof.position.set(s.x + s.w / 2, wallH + ROOF_H / 2, s.z + s.d / 2);
+      roof.castShadow = true;
+      this.scene.add(wall, roof);
+      this.walls.push({ mesh: wall, x: s.x + s.w / 2, z: s.z + s.d / 2 });
+    }
     const floorGeo = new THREE.BoxGeometry(1, 0.1, 1);
     const m = new THREE.Matrix4();
     for (const { mat, cells } of Object.values(kinds)) {
