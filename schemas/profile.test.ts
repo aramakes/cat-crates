@@ -39,6 +39,8 @@ describe('per-action writes', () => {
   });
   it('credit adds whole coins, and unlock keeps plays', () => {
     expect(credit(emptyPlayer(), 12).coins).toBe(12);
+    expect(credit(emptyPlayer(), 2.6).coins).toBe(3);
+    expect(credit(emptyPlayer(), -5).coins).toBe(0);
     const p = touch(emptyPlayer(), 'g', '2026-01-01T00:00:00Z');
     const u = unlock(p, 'g', ['a', 'a'], '2026-01-02T00:00:00Z');
     expect(u.games.g.unlocked).toEqual(['a']);
