@@ -10,6 +10,7 @@ import { buildPhysics, drive, isGrounded, stepPhysics, syncRolling, type Physics
 import { Stage } from './scene.ts';
 import { isMuted, setMuted, sfx, unlockAudio } from './sfx.ts';
 import { pickPrize, wheelGradient, wheelRotation } from './wheel.ts';
+import { newDemo, stepDemo, type DemoState } from './demo.ts';
 
 const GAME_ID = 'cat_crates';
 const SPIN_MS = 4200;
@@ -49,6 +50,10 @@ let coins = 0;
 // turn and walk her, and heading is the way she faces (pi is north, up the screen).
 // ?view=first starts in first person (a link can share the view).
 let inFirstPerson = new URLSearchParams(location.search).get('view') === 'first';
+// ?demo=1 runs the auto-trailer demo director instead of reading input: the cat walks a scripted route
+// through the quest guide, so a headless capture gets the same frames every time. Read-only: no profile writes.
+const demoMode = new URLSearchParams(location.search).get('demo') === '1';
+let demo: DemoState | null = null;
 let heading = Math.PI;
 const heldDirs = new Set<Dir>();
 let stickMove: Vec2 = { x: 0, z: 0 };
@@ -312,6 +317,18 @@ function frame(t: number): void {
   const dt = Math.min(0.05, (t - lastFrame) / 1000);
   lastFrame = t;
 
+  if (demoMode && demo) {
+    // Demo mode: the director drives the cat, we just render what it does.
+    const evs = stepDemo(demo);
+    game = demo.game;
+    physics = demo.physics;
+    if (evs.length) handle(evs);
+    hint = guide(game);
+    stage.update(game, physics, hint, dt, t, heading);
+    requestAnimationFrame(frame);
+    return;
+  }
+
   let move = moveVector();
   if (inFirstPerson) {
     // Left and right turn her (she does not turn while the prize wheel is open); up and down walk her.
@@ -353,11 +370,19 @@ function frame(t: number): void {
 }
 
 async function boot(): Promise<void> {
-  // One play per visit, counted in the shared profile.
-  const p = await recordPlay(GAME_ID);
-  coins = p.coins;
-  game = newGame(c);
-  physics = buildPhysics(game, c);
+  if (demoMode) {
+    // Demo mode: skip profile writes entirely (read-only capture). Use a fixed rng for determinism.
+    demo = newDemo(c, () => 0.5);
+    game = demo.game;
+    physics = demo.physics;
+    coins = 0;
+  } else {
+    // One play per visit, counted in the shared profile.
+    const p = await recordPlay(GAME_ID);
+    coins = p.coins;
+    game = newGame(c);
+    physics = buildPhysics(game, c);
+  }
   stage = new Stage(document.body, c, game);
   stage.setFirstPerson(inFirstPerson); // a view chosen before the town was drawn still applies
   buildWheel();
