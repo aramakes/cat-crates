@@ -113,3 +113,24 @@ export async function launchChrome(
   });
   return { proc, port };
 }
+
+export async function terminateChild(proc: ChildProcess | null, force = false, timeoutMs = 2_000): Promise<void> {
+  if (!proc) return;
+  proc.stdin?.destroy();
+  const isAlive = () => proc.exitCode === null && proc.signalCode === null;
+  if (!isAlive()) return;
+  proc.kill(force ? 'SIGKILL' : 'SIGTERM');
+  await Promise.race([onceExit(proc), new Promise((r) => setTimeout(r, timeoutMs))]);
+  if (isAlive()) {
+    proc.kill('SIGKILL');
+    await Promise.race([onceExit(proc), new Promise((r) => setTimeout(r, timeoutMs))]);
+  }
+}
+
+function onceExit(proc: ChildProcess): Promise<void> {
+  if (proc.exitCode !== null || proc.signalCode !== null) return Promise.resolve();
+  return new Promise<void>((res) => {
+    proc.once('exit', () => res());
+    proc.once('error', () => res());
+  });
+}

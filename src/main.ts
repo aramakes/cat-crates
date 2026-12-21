@@ -53,6 +53,13 @@ let inFirstPerson = new URLSearchParams(location.search).get('view') === 'first'
 // ?demo=1 runs the auto-trailer demo director instead of reading input: the cat walks a scripted route
 // through the quest guide, so a headless capture gets the same frames every time. Read-only: no profile writes.
 const demoMode = new URLSearchParams(location.search).get('demo') === '1';
+type DemoStatus = {
+  finished: boolean;
+  time: number;
+  beatIndex: number;
+  beatCount: number;
+};
+type DemoWindow = Window & { __catCratesDemo?: DemoStatus };
 let demo: DemoState | null = null;
 let demoAccumulator = 0;
 let demoStarted = false;
@@ -389,6 +396,21 @@ async function boot(): Promise<void> {
     game = demo.game;
     physics = demo.physics;
     coins = 0;
+    const status: DemoStatus = {
+      get finished() {
+        return demo?.finished ?? false;
+      },
+      get time() {
+        return demo?.time ?? 0;
+      },
+      get beatIndex() {
+        return demo?.beatIndex ?? 0;
+      },
+      get beatCount() {
+        return demo?.beats.length ?? 0;
+      },
+    };
+    Object.defineProperty(window as DemoWindow, '__catCratesDemo', { value: status, configurable: true });
   } else {
     // One play per visit, counted in the shared profile.
     const p = await recordPlay(GAME_ID);
