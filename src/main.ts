@@ -10,7 +10,7 @@ import { buildPhysics, drive, isGrounded, stepPhysics, syncRolling, type Physics
 import { Stage } from './scene.ts';
 import { isMuted, setMuted, sfx, unlockAudio } from './sfx.ts';
 import { pickPrize, wheelGradient, wheelRotation } from './wheel.ts';
-import { newDemo, stepDemo, type DemoState } from './demo.ts';
+import { advanceDemo, DEMO_DT, MAX_FRAME_DT, newDemo, type DemoState } from './demo.ts';
 
 const GAME_ID = 'cat_crates';
 const SPIN_MS = 4200;
@@ -54,6 +54,8 @@ let inFirstPerson = new URLSearchParams(location.search).get('view') === 'first'
 // through the quest guide, so a headless capture gets the same frames every time. Read-only: no profile writes.
 const demoMode = new URLSearchParams(location.search).get('demo') === '1';
 let demo: DemoState | null = null;
+let demoAccumulator = 0;
+let demoStarted = false;
 let heading = Math.PI;
 const heldDirs = new Set<Dir>();
 let stickMove: Vec2 = { x: 0, z: 0 };
@@ -75,6 +77,13 @@ const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCode
 // --- profile ---------------------------------------------------------------------------------------------------
 
 async function award(amount: number, unlockId?: string): Promise<void> {
+  if (demoMode) {
+    // Keep ?demo=1 strictly read-only: show earned coins on the HUD without touching the player profile.
+    coins += Math.max(0, Math.round(amount));
+    hud();
+    bump(coinsEl);
+    return;
+  }
   const p = await getPlayer();
   let next = credit(p, amount);
   if (unlockId) next = unlock(next, GAME_ID, [unlockId], new Date().toISOString());
@@ -314,17 +323,21 @@ function moveVector(): Vec2 {
 // --- loop ------------------------------------------------------------------------------------------------------
 
 function frame(t: number): void {
-  const dt = Math.min(0.05, (t - lastFrame) / 1000);
+  const dt = Math.max(0, Math.min(MAX_FRAME_DT, (t - lastFrame) / 1000));
   lastFrame = t;
 
   if (demoMode && demo) {
-    // Demo mode: the director drives the cat, we just render what it does.
-    const evs = stepDemo(demo);
+    // Demo mode: step the director via a fixed-timestep accumulator so wall-clock speed matches
+    // across 30Hz/60Hz/120Hz displays, and lock Stage animation time to demo.time.
+    const elapsed = demoStarted ? dt : 0;
+    demoStarted = true;
+    const stepped = advanceDemo(demo, demoAccumulator, elapsed);
+    demoAccumulator = stepped.accumulator;
     game = demo.game;
     physics = demo.physics;
-    if (evs.length) handle(evs);
-    hint = guide(game);
-    stage.update(game, physics, hint, dt, t, heading);
+    if (stepped.events.length) handle(stepped.events);
+    if (stepped.steps > 0 || hint === null) hint = guide(game);
+    stage.update(game, physics, hint, stepped.steps * DEMO_DT, demo.time * 1000, heading);
     requestAnimationFrame(frame);
     return;
   }
